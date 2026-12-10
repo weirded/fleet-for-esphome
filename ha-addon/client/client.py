@@ -46,7 +46,7 @@ from sysinfo import collect_system_info
 # can detect the mismatch and self-update.
 # ---------------------------------------------------------------------------
 
-CLIENT_VERSION = "1.9.0-dev.5"
+CLIENT_VERSION = "1.9.0-dev.6"
 
 
 def _read_image_version() -> Optional[str]:
@@ -181,6 +181,12 @@ MIN_FREE_DISK_PCT = int(os.environ.get("MIN_FREE_DISK_PCT", "10"))
 # BUDGET caps each sample's wall-clock cost.
 DISK_USAGE_SAMPLE_INTERVAL = int(os.environ.get("DISK_USAGE_SAMPLE_INTERVAL", "60"))
 DISK_USAGE_SAMPLE_BUDGET_S = float(os.environ.get("DISK_USAGE_SAMPLE_BUDGET_S", "30"))
+# GitHub #335: a disk-quota sweep skips its own full walk when the sampler's most
+# recent *complete* sample is no older than this and shows usage at or below
+# DISK_QUOTA_SWEEP_SKIP_FRACTION of the quota. One job can't plausibly grow
+# the tree by the remaining headroom, and the next sweep re-checks anyway.
+DISK_QUOTA_SWEEP_SAMPLE_MAX_AGE_S = 2 * DISK_USAGE_SAMPLE_INTERVAL + DISK_USAGE_SAMPLE_BUDGET_S
+DISK_QUOTA_SWEEP_SKIP_FRACTION = 0.8
 ESPHOME_BIN = os.environ.get("ESPHOME_BIN")  # If set, skip version manager
 ESPHOME_SEED_VERSION = os.environ.get("ESPHOME_SEED_VERSION")  # Pre-download on startup
 # Base directory for per-slot PlatformIO core dirs (avoids cross-slot conflicts)
@@ -270,6 +276,8 @@ def _get_last_eviction_freed_bytes() -> int:
 _disk_usage_sample_lock: threading.Lock = threading.Lock()
 _disk_usage_sample_bytes: Optional[int] = None
 _disk_usage_sample_truncated: bool = False
+# time.monotonic() when the sample above was recorded (GitHub #335).
+_disk_usage_sample_at: Optional[float] = None
 # Build-cache footprint (cache/ + slots/) from the same sample, reported as
 # ``cache_size_mb`` so the heartbeat doesn't walk those trees itself.
 _cache_size_sample_bytes: Optional[int] = None
@@ -279,14 +287,30 @@ def _record_disk_usage_sample(
     total_bytes: int, truncated: bool, cache_bytes: Optional[int] = None,
 ) -> None:
     global _disk_usage_sample_bytes, _disk_usage_sample_truncated, _cache_size_sample_bytes
+    global _disk_usage_sample_at
     with _disk_usage_sample_lock:
         _disk_usage_sample_bytes = total_bytes
         _disk_usage_sample_truncated = truncated
         _cache_size_sample_bytes = cache_bytes
+        _disk_usage_sample_at = time.monotonic()
 
 
 def _get_disk_usage_sample() -> Optional[int]:
     with _disk_usage_sample_lock:
+        return _disk_usage_sample_bytes
+
+
+def _get_fresh_complete_disk_usage_sample(max_age_s: float) -> Optional[int]:
+    """Return the sampler's last total if it was a full (untruncated) walk
+    taken within ``max_age_s`` seconds, else ``None`` (GitHub #335)."""
+    with _disk_usage_sample_lock:
+        if (
+            _disk_usage_sample_bytes is None
+            or _disk_usage_sample_truncated
+            or _disk_usage_sample_at is None
+            or time.monotonic() - _disk_usage_sample_at > max_age_s
+        ):
+            return None
         return _disk_usage_sample_bytes
 
 
@@ -351,7 +375,7 @@ def _disk_usage_sampler_loop(stop_event: threading.Event) -> None:
                 if usage.truncated:
                     logger.warning(
                         "disk-usage sample truncated after %.1fs (budget %.1fs) — "
-                        "partial total %d B; storage under /data may be slow",
+                        "partial total %d B; the host may be CPU-busy (e.g. mid-compile) or storage under /data slow",
                         elapsed, DISK_USAGE_SAMPLE_BUDGET_S, usage.total_bytes,
                     )
             except Exception:  # noqa: BLE001
@@ -1124,7 +1148,20 @@ def _run_disk_quota_sweep(
         if orphan_result.orphan_slots_evicted:
             summary_parts.append(f"{orphan_result.orphan_slots_evicted} orphans")
 
-    quota_result = disk_quota.enforce_quota(base, quota, pinned=pinned)
+    # GitHub #335: skip the full walk when a recent complete background sample
+    # already shows usage comfortably under quota. Measured on a ~800 K-file
+    # tree: one walk ≈ 6 s of pure-Python CPU, and walks contend for the GIL
+    # with the sampler and the other slot's sweep. Orphan pruning (startup)
+    # always walks — slot layout may have just changed.
+    sampled = None if prune_orphans_first else _get_fresh_complete_disk_usage_sample(
+        DISK_QUOTA_SWEEP_SAMPLE_MAX_AGE_S,
+    )
+    if sampled is not None and sampled <= quota * DISK_QUOTA_SWEEP_SKIP_FRACTION:
+        quota_result = disk_quota.SweepResult(usage_bytes=sampled)
+        usage_source = "sampled"
+    else:
+        quota_result = disk_quota.enforce_quota(base, quota, pinned=pinned)
+        usage_source = "measured"
     total_freed += quota_result.freed_bytes
     if quota_result.venvs_evicted:
         summary_parts.append(f"{quota_result.venvs_evicted} stale venv(s)")
@@ -1140,13 +1177,15 @@ def _run_disk_quota_sweep(
 
     _record_eviction_freed_bytes(total_freed)
 
-    usage = disk_quota.compute_usage(base).total_bytes
+    # GitHub #335: reuse the sweep's own figure instead of a fresh full walk.
+    usage = max(0, (quota_result.usage_bytes or 0) - floor_result.freed_bytes)
     summary = ", ".join(summary_parts) if summary_parts else "nothing"
     logger.info(
-        "disk-quota[%s]: %.1f / %.1f GiB — evicted: %s",
+        "disk-quota[%s]: %.1f / %.1f GiB (%s) — evicted: %s",
         label,
         usage / 1024 ** 3,
         quota / 1024 ** 3,
+        usage_source,
         summary,
     )
 
