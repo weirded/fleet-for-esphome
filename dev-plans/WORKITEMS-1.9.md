@@ -43,3 +43,7 @@ Allow compiling on VPS servers not on the local network. Builds on 1.4's firmwar
 
 ## Open Bugs & Tweaks
 - [ ] **#320** — *Archived configs flood the add-on log on every config scan.* Seen on hass-4 at 1.9.0-dev.5 (pre-existing — no `.archive` / scanner-resolution changes since v1.8.0): ~990 WARNING lines per boot, then a fresh batch each scan, all `scanner: Full validation of .archive/<f>.yaml failed … Error reading file /config/esphome/.archive/secrets.yaml` (or `.archive/.common.yaml`, `.archive/includes/…`). Archived files are resolved with `.archive/` as their config root, so every `!secret` / `!include` / `packages:` path relative to `/config/esphome/` misses. Fix options: resolve archived targets against the parent config dir, or skip full validation for archived rows (they only need list metadata) and log at DEBUG. Log noise is a proxy for wasted work (Performance Expectations) — ~50 archived files × full ESPHome validation per scan.
+
+## Carried forward from 1.8.1
+
+- [ ] **DEP.3 (1.8.1) — monaco-editor's vendored DOMPurify copy.** The shipped UI bundle carries a second DOMPurify copy inside `monaco-editor` (0.56.0 vendors 3.4.8; 0.58.0 vendors 3.4.17) that the npm `overrides` entry cannot touch. Dependabot alerts #133 / #134 are accepted for 1.8.1 (2026-12-10): both need `SAFE_FOR_TEMPLATES: true`, which monaco never sets. Revisit when a monaco release vendors DOMPurify `>=3.5.0`.

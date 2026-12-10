@@ -2,7 +2,13 @@
 
 ## 1.8.1
 
-A patch fast-follow to 1.8.0: builds that use Git-hosted packages with secrets now work on every ESPHome version, busy build workers stop sitting idle between jobs, and Home Assistant now tells you when it needs a restart after an update.
+A patch fast-follow to 1.8.0: two security fixes, builds that use Git-hosted packages with secrets now work on every ESPHome version, busy build workers stop sitting idle between jobs, and Home Assistant now tells you when it needs a restart after an update.
+
+### Security
+
+**ESPHome version values are now checked before they're used.** The version picker, per-device version pins and the per-run version override now only accept real ESPHome release numbers (like `2026.11.2` or `2026.12.0b1`), and build workers apply the same check themselves. Anything else is rejected with an error. This affected versions 1.0.0 through 1.8.0. Upgrade, and don't expose the add-on's port to untrusted networks without authentication in front of it. Both issues were privately reported as GHSA-wmf3-9rgh-h3vf. Thanks to Henrik (htilly) for the report.
+
+**The worker token is no longer included in diagnostics.** *Download diagnostics* in Home Assistant now hides the add-on's token. This affected versions 1.6.1 through 1.8.0. If you shared a diagnostics file from 1.6.1–1.8.0 in a public place, change the token in the add-on's Settings → Authentication (existing workers need the new token too).
 
 ### Fixes
 
