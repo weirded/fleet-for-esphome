@@ -6,6 +6,7 @@ import contextlib
 import fcntl
 import logging
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -39,6 +40,33 @@ if (
     )
 # Minimum free disk percentage before we start evicting versions
 MIN_FREE_DISK_PCT = int(os.environ.get("MIN_FREE_DISK_PCT", "10"))
+
+
+# GHSA-wmf3-9rgh-h3vf: the version string becomes a directory name under
+# ``VERSIONS_BASE`` (``_venv_path``) that ``_install`` / ``_evict_lru`` later
+# ``rmtree``. It therefore has to be a plain ESPHome release identifier and
+# nothing else — never a path. Accepts ``2026.3.1`` (and the pre-calver
+# ``1.20.0``-style releases PyPI still lists, which the UI offers), betas /
+# release candidates (``2026.4.0b2``, ``2026.4.0rc1``) and dev builds
+# (``2026.5.0dev20260301``, ``2026.5.0-dev``, ``2026.5.0.dev0``). Matched
+# with ``fullmatch`` (``$`` would let a trailing newline through) and
+# ``[0-9]`` (``\d`` also matches non-ASCII digits).
+# ``server/helpers.py`` carries a copy for the API boundary; a test keeps the
+# two identical.
+ESPHOME_VERSION_PATTERN = (
+    r"[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,3}(?:(?:a|b|rc)[0-9]+|[.-]?dev[0-9]*)?"
+)
+_ESPHOME_VERSION_RE = re.compile(ESPHOME_VERSION_PATTERN)
+_ESPHOME_VERSION_MAX_LEN = 64
+
+
+def is_valid_esphome_version(version: object) -> bool:
+    """True if *version* is a well-formed ESPHome release string (see above)."""
+    return (
+        isinstance(version, str)
+        and len(version) <= _ESPHOME_VERSION_MAX_LEN
+        and _ESPHOME_VERSION_RE.fullmatch(version) is not None
+    )
 
 
 def _install_timeout_from_env() -> int:
@@ -168,6 +196,12 @@ def write_server_active_version(base: Path, version: str) -> None:
     venv and the server self-heals by reinstalling (see
     ``scanner.create_bundle``). Never raises.
     """
+    if not is_valid_esphome_version(version):
+        logger.warning(
+            "Refusing to publish invalid ESPHome version %r as the server's "
+            "active venv", version,
+        )
+        return
     try:
         base = Path(base)
         base.mkdir(parents=True, exist_ok=True)
@@ -214,6 +248,10 @@ class VersionManager:
     def _load_existing(self) -> None:
         """Scan disk for already-installed versions and load them into LRU."""
         for entry in sorted(self._base.iterdir(), key=lambda p: p.stat().st_mtime):
+            if not is_valid_esphome_version(entry.name):
+                # Not a version-named dir (``cache``, ``slots``, stray
+                # files): never treat it as an evictable venv.
+                continue
             if entry.is_dir() and (entry / "bin" / "esphome").exists():
                 self._lru[entry.name] = entry
         logger.info(
@@ -223,7 +261,32 @@ class VersionManager:
         )
 
     def _venv_path(self, version: str) -> Path:
-        return self._base / version
+        """Directory for *version*'s venv, guaranteed to sit directly in ``_base``.
+
+        GHSA-wmf3-9rgh-h3vf: the result is later ``rmtree``'d, so refuse
+        anything that is not a plain ESPHome version string, and anything
+        whose resolved location is not an immediate child of the versions
+        directory (e.g. a symlink planted at the version's name).
+        """
+        if not is_valid_esphome_version(version):
+            raise ValueError(f"Invalid ESPHome version: {version!r}")
+        path = self._base / version
+        self._assert_direct_child(path)
+        return path
+
+    def _assert_direct_child(self, path: Path) -> None:
+        """Raise ``ValueError`` unless *path* resolves to a direct child of ``_base``."""
+        try:
+            ok = path.resolve().parent == self._base.resolve()
+        except (OSError, RuntimeError, ValueError):
+            ok = False
+        if not ok:
+            raise ValueError(f"Refusing path outside the versions directory: {str(path)!r}")
+
+    def _rmtree_venv(self, path: Path) -> None:
+        """``shutil.rmtree`` that only ever deletes a direct child of ``_base``."""
+        self._assert_direct_child(path)
+        shutil.rmtree(str(path), ignore_errors=True)
 
     def _esphome_bin(self, version: str) -> Path:
         return self._venv_path(version) / "bin" / "esphome"
@@ -298,7 +361,7 @@ class VersionManager:
                 continue
             logger.info("Evicting ESPHome version %s from %s", version, path)
             try:
-                shutil.rmtree(str(path), ignore_errors=True)
+                self._rmtree_venv(path)
             except Exception:
                 logger.exception("Failed to remove version dir %s", path)
             del self._lru[version]
@@ -355,7 +418,7 @@ class VersionManager:
         # on every subsequent restart until /data is cleared).
         if venv_dir.exists():
             logger.info("Removing stale venv at %s before reinstall", venv_dir)
-            shutil.rmtree(str(venv_dir), ignore_errors=True)
+            self._rmtree_venv(venv_dir)
 
         venv_cmd = [sys.executable, "-m", "venv", str(venv_dir)]
         logger.info("Running: %s", " ".join(venv_cmd))
@@ -373,12 +436,12 @@ class VersionManager:
                 "python -m venv failed (exit %d):\nstderr: %s\nstdout: %s",
                 exc.returncode, stderr, stdout,
             )
-            shutil.rmtree(str(venv_dir), ignore_errors=True)
+            self._rmtree_venv(venv_dir)
             raise
 
         pip = venv_dir / "bin" / "pip"
         if not pip.exists():
-            shutil.rmtree(str(venv_dir), ignore_errors=True)
+            self._rmtree_venv(venv_dir)
             raise RuntimeError(
                 f"venv created at {venv_dir} but bin/pip is missing — "
                 "ensurepip may be unavailable in this Python installation"
@@ -429,7 +492,7 @@ class VersionManager:
             )
             # Non-zero exit is a hard failure (bad version, bad index, etc.) —
             # don't retry, it won't help.
-            shutil.rmtree(str(venv_dir), ignore_errors=True)
+            self._rmtree_venv(venv_dir)
             diagnosis = diagnose_pip_failure(
                 version, result.stdout or "", result.stderr or "",
             )
@@ -442,7 +505,7 @@ class VersionManager:
             )
 
         # Reached only after two consecutive timeouts.
-        shutil.rmtree(str(venv_dir), ignore_errors=True)
+        self._rmtree_venv(venv_dir)
         raise RuntimeError(
             f"pip install esphome=={version} timed out after {self._PIP_INSTALL_TIMEOUT}s "
             f"(network slow or PyPI unreachable). "
@@ -466,6 +529,8 @@ class VersionManager:
         one process, so this covers both cases. Lock files persist (handles
         only). Failure to lock degrades to the old unserialised behaviour.
         """
+        if not is_valid_esphome_version(version):
+            raise ValueError(f"Invalid ESPHome version: {version!r}")
         lock_path = self._base / f".install-{version}.lock"
         fp = None
         try:
@@ -500,7 +565,12 @@ class VersionManager:
         Returns the path to the ``esphome`` binary.
         Installs if necessary; evicts LRU version if limit would be exceeded.
         Thread-safe: concurrent calls for the same version share one install.
+
+        Raises ``ValueError`` for anything that is not a plain ESPHome
+        version string, before any filesystem access (GHSA-wmf3-9rgh-h3vf).
         """
+        if not is_valid_esphome_version(version):
+            raise ValueError(f"Invalid ESPHome version: {version!r}")
         while True:
             install_event: threading.Event | None = None
             wait_event: threading.Event | None = None

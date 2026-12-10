@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sys
 import threading
 import time
@@ -24,6 +25,9 @@ def vm(tmp_path):
     return VersionManager(versions_base=tmp_path, max_versions=3)
 
 
+_FAKE_VERSION_CLOCK = 1_700_000_000
+
+
 def _add_fake_version(tmp_path: Path, version: str) -> None:
     """Create a fake installed version directory with a stub esphome binary.
 
@@ -40,6 +44,13 @@ def _add_fake_version(tmp_path: Path, version: str) -> None:
     esphome.chmod(0o755)
     running = f"python{sys.version_info.major}.{sys.version_info.minor}"
     (tmp_path / version / "lib" / running / "site-packages").mkdir(parents=True, exist_ok=True)
+    # ``VersionManager._load_existing`` orders venvs by directory mtime, and
+    # fixtures created back-to-back can share one timestamp (ordering is then
+    # filesystem-dependent). Stamp a strictly increasing mtime so "oldest"
+    # means "created first".
+    global _FAKE_VERSION_CLOCK
+    _FAKE_VERSION_CLOCK += 1
+    os.utime(tmp_path / version, (_FAKE_VERSION_CLOCK, _FAKE_VERSION_CLOCK))
 
 
 # ---------------------------------------------------------------------------
@@ -101,13 +112,13 @@ def test_eviction_at_limit_plus_one(tmp_path):
 
 def test_eviction_respects_lru_order(tmp_path):
     """After accessing version 1, version 2 becomes the LRU."""
-    _add_fake_version(tmp_path, "v1")
-    _add_fake_version(tmp_path, "v2")
-    _add_fake_version(tmp_path, "v3")
+    _add_fake_version(tmp_path, "2026.1.0")
+    _add_fake_version(tmp_path, "2026.2.0")
+    _add_fake_version(tmp_path, "2026.3.0")
     vm = VersionManager(versions_base=tmp_path, max_versions=3)
 
-    # Access v1 to make it MRU
-    vm.get_esphome_path("v1")  # now LRU = v2
+    # Access 2026.1.0 to make it MRU
+    vm.get_esphome_path("2026.1.0")  # now LRU = 2026.2.0
 
     evicted = []
 
@@ -122,9 +133,9 @@ def test_eviction_respects_lru_order(tmp_path):
 
     with patch.object(vm, "_evict_lru", side_effect=fake_evict):
         with patch.object(vm, "_install", side_effect=lambda v: _add_fake_version(tmp_path, v)):
-            vm.ensure_version("v4")
+            vm.ensure_version("2026.4.0")
 
-    assert evicted[0] == "v2", f"Expected v2 to be evicted, got {evicted}"
+    assert evicted[0] == "2026.2.0", f"Expected 2026.2.0 to be evicted, got {evicted}"
 
 
 def test_eviction_preserves_server_active_version(tmp_path):
@@ -187,13 +198,13 @@ def test_read_server_active_versions_absent_is_empty(tmp_path):
 
 def test_no_eviction_under_limit(tmp_path):
     """Installing a version when under the limit should not evict anything."""
-    _add_fake_version(tmp_path, "v1")
-    _add_fake_version(tmp_path, "v2")
+    _add_fake_version(tmp_path, "2026.1.0")
+    _add_fake_version(tmp_path, "2026.2.0")
     vm = VersionManager(versions_base=tmp_path, max_versions=3)
 
     with patch.object(vm, "_evict_lru") as mock_evict:
         with patch.object(vm, "_install", side_effect=lambda v: _add_fake_version(tmp_path, v)):
-            vm.ensure_version("v3")
+            vm.ensure_version("2026.3.0")
 
     mock_evict.assert_not_called()
 
@@ -212,15 +223,15 @@ def test_already_installed_no_reinstall(tmp_path):
 
 def test_ensure_version_updates_lru(tmp_path):
     """Accessing a version should move it to the end (MRU) in the LRU dict."""
-    _add_fake_version(tmp_path, "v1")
-    _add_fake_version(tmp_path, "v2")
+    _add_fake_version(tmp_path, "2026.1.0")
+    _add_fake_version(tmp_path, "2026.2.0")
     vm = VersionManager(versions_base=tmp_path, max_versions=3)
 
-    # v1 and v2 loaded; v1 first (LRU)
-    vm.ensure_version("v1")  # access v1 -> move to MRU
+    # 2026.1.0 and 2026.2.0 loaded; 2026.1.0 first (LRU)
+    vm.ensure_version("2026.1.0")  # access 2026.1.0 -> move to MRU
 
     lru_keys = list(vm._lru.keys())
-    assert lru_keys[-1] == "v1", f"v1 should be MRU; got {lru_keys}"
+    assert lru_keys[-1] == "2026.1.0", f"2026.1.0 should be MRU; got {lru_keys}"
 
 
 # ---------------------------------------------------------------------------
@@ -400,14 +411,14 @@ def test_ensure_version_lru_full_preserves_keep_version_under_contention(tmp_pat
     installing version must never be evicted even while another thread is
     actively asking for it (``keep_version`` contract)."""
     # Pre-seed max_versions distinct installs.
-    _add_fake_version(tmp_path, "v1")
-    _add_fake_version(tmp_path, "v2")
-    _add_fake_version(tmp_path, "v3")
+    _add_fake_version(tmp_path, "2026.1.0")
+    _add_fake_version(tmp_path, "2026.2.0")
+    _add_fake_version(tmp_path, "2026.3.0")
     vm = VersionManager(versions_base=tmp_path, max_versions=3)
 
-    # Touch v2 and v3 so v1 is the LRU.
-    vm.get_esphome_path("v2")
-    vm.get_esphome_path("v3")
+    # Touch 2026.2.0 and 2026.3.0 so 2026.1.0 is the LRU.
+    vm.get_esphome_path("2026.2.0")
+    vm.get_esphome_path("2026.3.0")
 
     install_started = threading.Event()
     release_install = threading.Event()
@@ -421,7 +432,7 @@ def test_ensure_version_lru_full_preserves_keep_version_under_contention(tmp_pat
 
     def installer() -> None:
         try:
-            vm.ensure_version("v4")
+            vm.ensure_version("2026.4.0")
         except Exception as exc:  # pragma: no cover
             errors.append(exc)
 
@@ -429,17 +440,17 @@ def test_ensure_version_lru_full_preserves_keep_version_under_contention(tmp_pat
         t_install = threading.Thread(target=installer)
         t_install.start()
 
-        # Wait for the installer to start. At this point v1 has been evicted
-        # (to make room for v4) and v4 is in _installing.
+        # Wait for the installer to start. At this point 2026.1.0 has been evicted
+        # (to make room for 2026.4.0) and 2026.4.0 is in _installing.
         assert install_started.wait(timeout=2)
 
-        # Spawn another thread that asks for v4 — it should block on the
-        # install event and never cause v4 itself to be evicted.
+        # Spawn another thread that asks for 2026.4.0 — it should block on the
+        # install event and never cause 2026.4.0 itself to be evicted.
         waiter_done = threading.Event()
 
         def waiter() -> None:
             try:
-                vm.ensure_version("v4")
+                vm.ensure_version("2026.4.0")
             finally:
                 waiter_done.set()
 
@@ -454,12 +465,12 @@ def test_ensure_version_lru_full_preserves_keep_version_under_contention(tmp_pat
         assert waiter_done.is_set()
 
     assert not errors
-    # v1 was the LRU, so it should have been evicted to make room for v4.
-    # v4 must still be present — neither thread should have evicted the version
+    # 2026.1.0 was the LRU, so it should have been evicted to make room for 2026.4.0.
+    # 2026.4.0 must still be present — neither thread should have evicted the version
     # currently being installed.
     remaining = set(vm.installed_versions())
-    assert "v4" in remaining
-    assert "v1" not in remaining
+    assert "2026.4.0" in remaining
+    assert "2026.1.0" not in remaining
     assert len(remaining) <= 3
 
 

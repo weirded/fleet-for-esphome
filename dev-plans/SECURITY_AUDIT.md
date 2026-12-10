@@ -1,9 +1,11 @@
 # Security Audit: Fleet for ESPHome
 
 **Original audit:** 2026-03-29 (version 0.0.21; at the time of audit the product was called "ESPHome Distributed Build Server"; renamed to "ESPHome Fleet" in 1.4.1, renumbered to 1.5.0 late cycle; renamed to "Fleet for ESPHome" in 1.7.1). <!-- br1-allow: rebrand chronology -->
-**Last refreshed:** 2026-11-04 against 1.8.0.
+**Last refreshed:** 2026-12-10 against 1.8.1.
 **Scope:** Server add-on (`ha-addon/server/`), Dockerfile, `run.sh`, `config.yaml`, and the bundled worker (`client/client.py`) as it interacts with the server security model.
 
+> **Refresh note (2026-12-10, 1.8.1):** Two new findings, both **FIXED** in the same cycle (private advisory GHSA-wmf3-9rgh-h3vf): **F-22** (an unvalidated ESPHome version string reached a directory delete in the version manager) and **F-23** (the worker token was not redacted from the HA integration's diagnostics download). A third item in the same report — workers installing the server-pushed source update — is the already-accepted **F-02**, unchanged.
+>
 > **Refresh note (2026-11-04, 1.8.0):** No F-* status flips — 1.8.0 shipped no security-tier workitems (SC/SA/AU). Security-relevant deltas: (1) **DOMPurify moderates closed** — DEP.2 landed `monaco-editor` 0.56.0, retiring the nine advisories the 1.7.3 note assessed as unreachable; the pre-release sweep (DEP.6) then cleared every high/critical `npm audit` finding. (2) **Python floors** — `aiohttp>=3.14.4` (CVE-2026-111063…111066 / 111748…111750, GHSA-2g87-pp6c-29x5), plus `cryptography`, `idna`, `multidict`, `certifi`, `urllib3`; no `--ignore-vuln` added. Worker lock changed → `IMAGE_VERSION` 14 / `MIN_IMAGE_VERSION` 13. (3) **Server-side OTA (PR #133, PR #252)** — the add-on now runs `esphome upload` for Thread/Matter targets and for jobs where the worker's pre-flight TCP probe failed. Surface assessment: no new listener; the binary arrives over the existing Bearer-authenticated `/api/v1/*` result path, which (as already accepted) doesn't bind results to the claiming worker; the add-on already reached devices for API polling. Residual: a compromised worker could supply a malicious binary that the add-on then flashes — equivalent to the pre-existing trust in workers flashing directly (Threat Model, worker assumption), not a new trust grant. (4) **Worker registry persisted** to `/data/workers.json` (no secrets) with a new `DELETE /ui/api/workers/{id}` (offline workers only) behind the standard UI auth.
 >
 > **Refresh note (2026-07-28, 1.7.3):** No F-* status flips this cycle — 1.7.3 shipped no security-tier workitems (SC/SA/AU). It is a patch release: two ESPHome 2026.7 toolchain bug fixes, a 14-PR dependency sweep, and two build-infrastructure fixes. Four security-relevant deltas worth recording:
@@ -756,6 +758,40 @@ The straightforward case for a profile on this add-on: we shell out to PlatformI
 
 ---
 
+### F-22 — Unvalidated ESPHome version string reached a directory delete
+
+**Severity:** MEDIUM (HIGH when the UI port is reachable without authentication, e.g. a standalone Docker install with no auth in front of it)
+
+**Status (2026-12-10, 1.8.1):** **FIXED** (GHSA-wmf3-9rgh-h3vf, WI #321).
+
+**Description:**
+
+Every API that accepts an ESPHome version (`POST /ui/api/esphome-version`, the per-target pin endpoint, `pin_version` via the target-metadata endpoint, and the `esphome_version` compile override) only checked that the value was non-empty. `VersionManager._venv_path()` joined the string onto the versions directory and `_install()` / `_evict_lru()` later removed that path recursively, so a value containing path separators or `..` could make the delete target a directory outside the versions directory.
+
+**Applied fix (1.8.1):**
+
+Defence in depth, two independent layers. (1) The four API entry points validate against a strict release-string pattern (`helpers.is_valid_esphome_version`) and answer 400 otherwise. (2) `VersionManager` itself refuses any version that does not match the same pattern, and refuses to remove any path that does not resolve to a direct child of its versions directory (this also covers a symlink placed at a version's name). Non-version directories in the versions directory are no longer loaded as evictable venvs. Tests: `tests/test_esphome_version_validation.py` plus the `/ui/api/*` cases in `tests/test_ui_api.py`.
+
+**Affected code:** `ha-addon/server/ui_api.py`, `ha-addon/server/helpers.py`, `ha-addon/client/version_manager.py`
+
+---
+
+### F-23 — Worker token present in HA integration diagnostics
+
+**Severity:** LOW–MEDIUM
+
+**Status (2026-12-10, 1.8.1):** **FIXED** (GHSA-wmf3-9rgh-h3vf, WI #321).
+
+**Description:**
+
+The integration's coordinator keeps the `/ui/api/server-info` response as `server_info`, which includes the shared worker token (F-01 accepts that the browser sees it). The diagnostics redaction list did not include `token`, so *Download diagnostics* — a file users routinely attach to public issues — carried it.
+
+**Applied fix (1.8.1):** `token` and `server_token` added to `_REDACT_COORDINATOR_DATA` in `custom_integration/esphome_fleet/diagnostics.py`; regression test in `tests/test_integration_diagnostics_logic.py`.
+
+**Affected code:** `ha-addon/custom_integration/esphome_fleet/diagnostics.py`
+
+---
+
 ## OWASP Top 10 (2021) Assessment
 
 A mapping of this project's findings against OWASP's Top 10 web application risks. Status reflects current code (1.7.0, last refreshed 2026-05-02).
@@ -832,3 +868,5 @@ Status as of 1.7.0 (last reviewed 2026-05-02).
 | F-19 | GitHub Actions referenced by floating tags           | Low      | FIXED (1.4.1, SC.1) | Every non-local `uses:` across the 4 workflow files now pins a 40-char commit SHA with trailing `# vN.M.P` comment. `check-invariants.sh` rule + Dependabot watching. |
 | F-20 | Missing security response headers on UI              | Low      | FIXED (1.3.1) | `security_headers_middleware` attaches CSP, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, `X-Frame-Options` on `/ui/api/*` + static. Tests in `test_security_headers.py`. |
 | F-21 | Add-on ran unconfined (no AppArmor profile)          | Low      | **FIXED — 1.6.1 (SS.1)** | `ha-addon/apparmor.txt` ships + `apparmor: true` in config.yaml. Profile is attached as `esphome_dist_server` (Supervisor-renamed to `local_esphome_dist_server`). First-pass is deliberately permissive (explicit capability/file/network/etc. allows) — tightening tracked against observed denial telemetry. Security-star card flips. |
+| F-22 | Unvalidated ESPHome version string reached a directory delete | Medium (High if the UI port is unauthenticated) | **FIXED — 1.8.1 (#321)** | Strict version pattern at the four API entry points + the same pattern and a "direct child of the versions dir" check inside `VersionManager` before any removal. |
+| F-23 | Worker token present in HA integration diagnostics   | Low–Medium | **FIXED — 1.8.1 (#321)** | `token` / `server_token` added to the diagnostics redaction set. |
