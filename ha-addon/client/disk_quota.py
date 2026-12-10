@@ -91,6 +91,11 @@ class SweepResult:
     venvs_evicted: int = 0
     targets_evicted: int = 0
     pio_slots_evicted: int = 0
+    # GitHub #335: post-sweep usage, derived from the sweep's single walk minus
+    # what it freed. ``None`` when the sweep didn't measure (e.g.
+    # :func:`host_disk_floor`, which works off statvfs). Lets callers log
+    # the figure without paying for another full walk.
+    usage_bytes: Optional[int] = None
 
 
 @dataclass
@@ -299,16 +304,35 @@ def _rmtree(path: Path) -> int:
 # ---------------------------------------------------------------------------
 
 
+# GitHub #335: serialises tree walks across threads. The walk is pure-Python and
+# CPU-bound (~6 s for ~800 K files on a warm ext4 cache). When the
+# background sampler and two post-job sweeps walked concurrently they
+# fought over the GIL and each walk slowed ~13x (measured: 6 s alone →
+# 80 s each with three concurrent walkers), which is what produced the
+# multi-minute idle gaps between jobs and the "storage under /data may be
+# slow" truncation warnings on fast storage. Run them one at a time.
+_walk_lock = threading.Lock()
+
+
 def compute_usage(base: Path, deadline_s: Optional[float] = None) -> Usage:
     """Walk ``base`` once, attributing bytes to a category.
 
     ``deadline_s`` (seconds) caps the wall-clock cost of the walk; when
     exceeded, returns a partial :class:`Usage` with ``truncated=True``.
-    Eviction-loop callers (:func:`enforce_quota`'s ``should_stop``) must
-    pass ``None`` so the comparison against the quota stays accurate;
-    sampling/diagnostic callers should pass a budget so a slow ``base``
-    can't park the calling thread (#144).
+    Eviction-loop callers (:func:`enforce_quota`) must pass ``None`` so
+    the comparison against the quota stays accurate; sampling/diagnostic
+    callers should pass a budget so a slow ``base`` can't park the
+    calling thread (#144).
+
+    Walks are serialised process-wide (GitHub #335). The deadline clock starts
+    once this call holds the walk lock, so time spent queued behind
+    another walker doesn't count against the budget.
     """
+    with _walk_lock:
+        return _compute_usage_locked(base, deadline_s)
+
+
+def _compute_usage_locked(base: Path, deadline_s: Optional[float]) -> Usage:
     u = Usage()
     if not base.exists():
         return u
@@ -447,21 +471,35 @@ def enforce_quota(
     Idempotent: a second call on a steady-state tree is a no-op.
     Orphan slot dirs are pruned by :func:`prune_orphans` separately —
     callers normally invoke that first.
+
+    Walks the tree exactly once (GitHub #335). Every evicted unit lives under
+    ``base`` and :func:`_rmtree` reports the bytes it removed, so usage
+    after each eviction is ``initial - freed`` — no re-walk needed. Pre-fix
+    this re-walked after every eviction plus twice more at the end, i.e.
+    3+ full walks per post-job sweep even with nothing to evict.
+    The resulting figure is returned in :attr:`SweepResult.usage_bytes`.
     """
     result = SweepResult()
     if not base.exists():
+        result.usage_bytes = 0
         return result
 
+    initial = compute_usage(base).total_bytes
+
+    def current() -> int:
+        return max(0, initial - result.freed_bytes)
+
     def should_stop() -> bool:
-        return compute_usage(base).total_bytes <= quota_bytes
+        return current() <= quota_bytes
 
     _evict_until(base, pinned=pinned, should_stop=should_stop, result=result)
+    result.usage_bytes = current()
 
     if not should_stop():
         logger.warning(
             "disk-quota: usage %d B exceeds quota %d B but only pinned "
             "items remain — letting it ride until a job finishes",
-            compute_usage(base).total_bytes, quota_bytes,
+            result.usage_bytes, quota_bytes,
         )
     return result
 
