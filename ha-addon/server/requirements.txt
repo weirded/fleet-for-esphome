@@ -1,4 +1,4 @@
-aiohttp>=3.14.4
+aiohttp>=3.14.5
 pydantic>=2.14.2
 croniter>=6.2.4
 apscheduler>=3.11.3,<4
@@ -11,7 +11,7 @@ apscheduler>=3.11.3,<4
 # and we register no connection-closed callbacks (46.0's
 # ConnectionClosedEvent, esphome/aioesphomeapi#1853).
 aioesphomeapi>=46.25.0,<47
-zeroconf>=0.151.5
+zeroconf>=0.153.0
 pyyaml>=6.0.3
 # SE.1: esphome was dropped from the server image in 1.4.1. At first
 # boot, scanner.ensure_esphome_installed lazy-installs the HA ESPHome
@@ -47,6 +47,6 @@ cryptography>=50.0.2
 # --upgrade); floors bumped to clear pip-audit findings (2026-11-04):
 # multidict PYSEC-2026-4244 (aiohttp), certifi PYSEC-2026-4320 and
 # urllib3 PYSEC-2026-4175/4176/4177 (requests).
-multidict>=6.9.1
+multidict>=7.2.1
 certifi>=2026.10.18
 urllib3>=2.8.0
