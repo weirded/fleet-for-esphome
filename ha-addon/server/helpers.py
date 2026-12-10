@@ -72,6 +72,34 @@ def clamp(value: int, min_val: int, max_val: int) -> int:
     return max(min_val, min(max_val, value))
 
 
+# GHSA-wmf3-9rgh-h3vf: an ESPHome version string ends up as a directory name
+# under the worker's / server's ``esphome-versions`` dir (and is later
+# deleted), so every API boundary that accepts one must reject anything that
+# is not a plain release identifier. Keep this byte-identical to
+# ``ESPHOME_VERSION_PATTERN`` in ``client/version_manager.py`` (the worker
+# enforces it again independently); ``tests/test_esphome_version_validation.py``
+# fails if the two drift apart.
+ESPHOME_VERSION_PATTERN = (
+    r"[0-9]{1,4}\.[0-9]{1,2}\.[0-9]{1,3}(?:(?:a|b|rc)[0-9]+|[.-]?dev[0-9]*)?"
+)
+_ESPHOME_VERSION_RE = re.compile(ESPHOME_VERSION_PATTERN)
+_ESPHOME_VERSION_MAX_LEN = 64
+
+
+def is_valid_esphome_version(version: object) -> bool:
+    """True if *version* is a well-formed ESPHome release string.
+
+    ``fullmatch`` (not ``$``, which tolerates a trailing newline) and
+    ASCII-only digits, so separators, ``..``, absolute paths, NUL bytes and
+    whitespace are all rejected.
+    """
+    return (
+        isinstance(version, str)
+        and len(version) <= _ESPHOME_VERSION_MAX_LEN
+        and _ESPHOME_VERSION_RE.fullmatch(version) is not None
+    )
+
+
 # A DNS label: alphanumeric, inner hyphens allowed, 1-63 chars. A hostname
 # is one or more of those joined by dots, with an optional trailing root dot.
 _HOSTNAME_LABEL_RE = re.compile(r"^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
