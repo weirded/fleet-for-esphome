@@ -77,7 +77,7 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          echo "${TAGS}" | xargs -I {} cosign sign --yes "{}@${DIGEST}"
+          echo "${TAGS}" | xargs -I {} bash scripts/cosign-retry.sh cosign sign --yes "{}@${DIGEST}"
 
       # SC.2: generate CycloneDX SBOM for the image we just pushed and
       # attach it as a cosign attestation.
@@ -95,7 +95,7 @@ jobs:
           VERSION: ${{ steps.version.outputs.version }}
           IMAGE: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
         run: |
-          cosign attest --yes \
+          bash scripts/cosign-retry.sh cosign attest --yes \
             --predicate "esphome-dist-client-${VERSION}.sbom.json" \
             --type cyclonedx \
             "${IMAGE}@${DIGEST}"
