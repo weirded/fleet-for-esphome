@@ -6,7 +6,7 @@ pydantic>=2.14.2
 # note in ``ha-addon/server/requirements.txt``.
 
 # Transitive of requests/aiohttp; floor bumped to clear PYSEC-2026-215 (fix in 3.15).
-idna>=3.20
+idna>=3.21
 
 # Transitives of requests, pinned old in the lock (refresh-deps.sh runs
 # without --upgrade); floors bumped to clear pip-audit findings
