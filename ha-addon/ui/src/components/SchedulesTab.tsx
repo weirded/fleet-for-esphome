@@ -1,14 +1,13 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Calendar, Check, Circle, Clock, Pin, X } from 'lucide-react';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
+  useTable,
   flexRender,
   createColumnHelper,
   type SortingState,
   type RowSelectionState,
 } from '@tanstack/react-table';
+import { appTableFeatures, type AppTableFeatures } from '@/lib/table-features';
 import type { Target, Worker } from '../types';
 import { stripYaml, timeAgo, formatCronHuman, usePersistedState } from '../utils';
 import { Button } from './ui/button';
@@ -41,7 +40,7 @@ interface Props {
   onToast: (msg: string, type?: 'info' | 'success' | 'error') => void;
 }
 
-const columnHelper = createColumnHelper<Target>();
+const columnHelper = createColumnHelper<AppTableFeatures, Target>();
 
 export function SchedulesTab({ targets, workers, onSchedule, onRefresh, onToast }: Props) {
   void workers;
@@ -80,7 +79,7 @@ export function SchedulesTab({ targets, workers, onSchedule, onRefresh, onToast 
     });
   }, [scheduled, filter]);
 
-  const columns = useMemo(() => [
+  const columns = useMemo(() => columnHelper.columns([
     columnHelper.display({
       id: 'select',
       header: ({ table }) => (
@@ -107,7 +106,7 @@ export function SchedulesTab({ targets, workers, onSchedule, onRefresh, onToast 
           <div className="device-filename">{stripYaml(t.target)}</div>
         </>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(row => row.schedule || row.schedule_once || '', {
       id: 'schedule',
@@ -232,17 +231,19 @@ export function SchedulesTab({ targets, workers, onSchedule, onRefresh, onToast 
         </Button>
       ),
     }),
-  ], [onSchedule, history]);
+  ]), [onSchedule, history]);
 
-  const table = useReactTable({
+  const table = useTable({
+    features: appTableFeatures,
     data: filteredScheduled,
     columns,
     state: { sorting, rowSelection },
     onSortingChange: setSorting,
     onRowSelectionChange: setRowSelection,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getRowId: (row) => row.target,
+    // v9 turns on Shift range selection in getToggleSelectedHandler by default;
+    // keep the v8 single-row toggle.
+    enableRowRangeSelection: false,
   });
 
   const selectedTargets = table.getSelectedRowModel().rows.map(r => r.original.target);
