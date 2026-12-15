@@ -1,5 +1,5 @@
 aiohttp>=3.14.5
-pydantic>=2.14.2
+pydantic>=2.14.4
 croniter>=6.2.4
 apscheduler>=3.11.3,<4
 # Upper bound is deliberate: each aioesphomeapi major gets evaluated by
@@ -10,7 +10,7 @@ apscheduler>=3.11.3,<4
 # evaluated in 1.8.1 (DEP.3): only additive changes on the calls we make,
 # and we register no connection-closed callbacks (46.0's
 # ConnectionClosedEvent, esphome/aioesphomeapi#1853).
-aioesphomeapi>=46.25.0,<47
+aioesphomeapi>=46.34.0,<47
 zeroconf>=0.153.0
 pyyaml>=6.0.3
 # SE.1: esphome was dropped from the server image in 1.4.1. At first
@@ -30,7 +30,7 @@ icmplib>=3.0.4
 # deadlocked-interpreter edge case, so that path is unaffected.
 
 # Transitive of requests/aiohttp; floor bumped to clear PYSEC-2026-215 (fix in 3.15).
-idna>=3.20
+idna>=3.22
 
 # Transitive of aioesphomeapi / noiseprotocol / chacha20poly1305-reuseable
 # (the Noise-encrypted ESPHome API path). Floor bumped to clear
@@ -48,5 +48,5 @@ cryptography>=50.0.2
 # multidict PYSEC-2026-4244 (aiohttp), certifi PYSEC-2026-4320 and
 # urllib3 PYSEC-2026-4175/4176/4177 (requests).
 multidict>=7.2.1
-certifi>=2026.10.18
+certifi>=2026.11.20
 urllib3>=2.8.0
