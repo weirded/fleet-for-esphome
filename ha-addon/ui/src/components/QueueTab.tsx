@@ -2,15 +2,14 @@ import { useMemo, useState } from 'react';
 import { Calendar, Clock, History as HistoryIcon, Pin } from 'lucide-react';
 import { classifyTrigger, getTriggerBadge } from '@/utils/trigger';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
+  useTable,
   flexRender,
   createColumnHelper,
   type SortingState,
   type RowSelectionState,
-  type SortingFn,
+  type SortFn,
 } from '@tanstack/react-table';
+import { appTableFeatures, type AppTableFeatures } from '@/lib/table-features';
 import type { Job, Target, Worker } from '../types';
 import { Button } from './ui/button';
 import { SortHeader, getAriaSort } from './ui/sort-header';
@@ -75,7 +74,7 @@ const STATE_ORDER: Record<string, number> = {
 
 // Custom sorting function: sort by STATE_ORDER, break ties by created_at descending.
 // Registered as a named function so TanStack can reference it in column defs.
-const stateSort: SortingFn<Job> = (rowA, rowB) => {
+const stateSort: SortFn<AppTableFeatures, Job> = (rowA, rowB) => {
   const orderA = STATE_ORDER[rowA.original.state] ?? 9;
   const orderB = STATE_ORDER[rowB.original.state] ?? 9;
   if (orderA !== orderB) return orderA - orderB;
@@ -85,7 +84,7 @@ const stateSort: SortingFn<Job> = (rowA, rowB) => {
 
 // Inline sort header — mirrors the pattern used in DevicesTab
 
-const columnHelper = createColumnHelper<Job>();
+const columnHelper = createColumnHelper<AppTableFeatures, Job>();
 
 export function QueueTab({
   queue,
@@ -154,7 +153,7 @@ export function QueueTab({
     });
   }, [queue, filter, targetNameMap]);
 
-  const columns = useMemo(() => [
+  const columns = useMemo(() => columnHelper.columns([
     columnHelper.display({
       id: 'select',
       header: ({ table }) => (
@@ -162,7 +161,7 @@ export function QueueTab({
           type="checkbox"
           checked={table.getIsAllRowsSelected()}
           ref={el => {
-            if (el) el.indeterminate = table.getIsSomeRowsSelected();
+            if (el) el.indeterminate = table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected();
           }}
           onChange={table.getToggleAllRowsSelectedHandler()}
         />
@@ -186,7 +185,7 @@ export function QueueTab({
           <div className="device-filename">{stripYaml(job.target)}</div>
         </>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(row => row.state, {
       id: 'state',
@@ -229,7 +228,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: stateSort,
+      sortFn: stateSort,
     }),
     columnHelper.accessor(row => row.assigned_hostname || '', {
       id: 'worker',
@@ -302,7 +301,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // #17: ESPHome version column. Shows the version stamped on each job,
     // which may differ from the global default when the user picked a
@@ -325,7 +324,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // Bug #8 (1.6.1) + bug #101: combined "Worker selection" column.
     // Top line shows the routing intent the user picked in the Upgrade
@@ -394,7 +393,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // Bug 18: surface the git hash the config was at when this job
     // was enqueued (AV.7's config_hash). Short hash rendered in a
@@ -422,7 +421,7 @@ export function QueueTab({
           </button>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     })] : []),
     // #21/#92 + UX.5: triggered-by column — recurring schedule, one-time, or
     // manual. Recurring/once rows look up the parent target's cron / one-time
@@ -478,7 +477,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(row => new Date(row.created_at), {
       id: 'created_at',
@@ -493,7 +492,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: 'datetime',
+      sortFn: 'datetime',
     }),
     columnHelper.accessor(row => (row.finished_at ? new Date(row.finished_at) : null), {
       id: 'finished_at',
@@ -518,7 +517,7 @@ export function QueueTab({
           </span>
         );
       },
-      sortingFn: 'datetime',
+      sortFn: 'datetime',
     }),
     columnHelper.display({
       id: 'actions',
@@ -588,22 +587,24 @@ export function QueueTab({
       },
     }),
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  ], [
+  ]), [
     workers, targets, onCancel, onRetry, onClear, onOpenLog, onEdit,
     onOpenHistoryDiff, onOpenRoutingRule, targetNameMap,
     actionMenuOpenJobId, versioningEnabled,
     onToast, onLogs, onOpenCompileHistory, onPing, onInstallToAddress,
   ]);
 
-  const table = useReactTable({
+  const table = useTable({
+    features: appTableFeatures,
     data: filteredQueue,
     columns,
     state: { sorting, rowSelection },
     onSortingChange: setSorting,
     onRowSelectionChange: setRowSelection,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getRowId: row => row.id,
+    // v9 turns on Shift range selection in getToggleSelectedHandler by default;
+    // keep the v8 single-row toggle.
+    enableRowRangeSelection: false,
   });
 
   const selectedIds = table.getSelectedRowModel().rows.map(r => r.original.id);

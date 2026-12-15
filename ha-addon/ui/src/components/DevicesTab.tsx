@@ -2,14 +2,13 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { mutate as mutateGlobal } from 'swr';
 import { Settings2 } from 'lucide-react';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
+  useTable,
   flexRender,
   type SortingState,
-  type VisibilityState,
+  type ColumnVisibilityState,
   type RowSelectionState,
 } from '@tanstack/react-table';
+import { appTableFeatures } from '@/lib/table-features';
 import {
   deleteArchivedConfig,
   pinTargetVersion,
@@ -115,7 +114,7 @@ interface StoredColumnVisibility {
   visible: string[];
 }
 
-function loadColumnVisibility(): VisibilityState {
+function loadColumnVisibility(): ColumnVisibilityState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
@@ -140,7 +139,7 @@ function loadColumnVisibility(): VisibilityState {
   return Object.fromEntries(OPTIONAL_COLUMNS.map(c => [c.id, c.defaultVisible]));
 }
 
-function saveColumnVisibility(state: VisibilityState) {
+function saveColumnVisibility(state: ColumnVisibilityState) {
   const stored: StoredColumnVisibility = {
     known: OPTIONAL_COLUMNS.map(c => c.id),
     visible: OPTIONAL_COLUMNS.filter(c => state[c.id] !== false).map(c => c.id),
@@ -258,7 +257,7 @@ export function DevicesTab({ targets, devices, workers, streamerMode, activeJobs
   const [tagFilter, setTagFilter] = usePersistedState<string[]>('devices-tag-filter', []);
   // QS.27: persist sort across reloads via localStorage.
   const [sorting, setSorting] = usePersistedState<SortingState>('devices-sort', []);
-  const [columnVisibility, setColumnVisibility] = useState<VisibilityState>(loadColumnVisibility);
+  const [columnVisibility, setColumnVisibility] = useState<ColumnVisibilityState>(loadColumnVisibility);
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   const [renameTarget, setRenameTarget] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
@@ -507,7 +506,8 @@ export function DevicesTab({ targets, devices, workers, streamerMode, activeJobs
   });
 
 
-  const table = useReactTable({
+  const table = useTable({
+    features: appTableFeatures,
     data: filteredTargets,
     columns,
     state: {
@@ -524,9 +524,10 @@ export function DevicesTab({ targets, devices, workers, streamerMode, activeJobs
       });
     },
     onRowSelectionChange: setRowSelection,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     getRowId: row => row.target,
+    // v9 turns on Shift range selection in getToggleSelectedHandler by default;
+    // keep the v8 single-row toggle.
+    enableRowRangeSelection: false,
   });
 
   const selectedTargets = table.getSelectedRowModel().rows.map(r => r.original.target);

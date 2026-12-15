@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   createColumnHelper,
   flexRender,
-  getCoreRowModel,
-  useReactTable,
+  useTable,
   type SortingState,
 } from '@tanstack/react-table';
+import { appTableFeatures, type AppTableFeatures } from '@/lib/table-features';
 import { ChevronDown, ChevronRight, History as HistoryIcon } from 'lucide-react';
 
 import {
@@ -196,8 +196,8 @@ export function QueueHistoryDialog({ open, onOpenChange, targets, onOpenHistoryD
   // finished, trigger, worker. Commit-hash column stays non-sortable
   // (it's a commit SHA, which has no meaningful sort order).
   const columns = useMemo(() => {
-    const ch = createColumnHelper<JobHistoryEntry>();
-    return [
+    const ch = createColumnHelper<AppTableFeatures, JobHistoryEntry>();
+    return ch.columns([
       ch.display({
         id: 'expand',
         header: () => null,
@@ -399,16 +399,16 @@ export function QueueHistoryDialog({ open, onOpenChange, targets, onOpenHistoryD
           );
         },
       }),
-    ];
+    ]);
   }, [targets, onOpenHistoryDiff, expandedId, versioningEnabled, downloadMenuOpenId]);
 
-  const table = useReactTable({
+  const table = useTable({
+    features: appTableFeatures,
     data: flatRows,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
     manualSorting: true,  // Bug #53: sorting happens on the server.
-    getCoreRowModel: getCoreRowModel(),
   });
 
   return (

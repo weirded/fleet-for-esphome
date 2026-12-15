@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { Archive, Calendar, Clock, ExternalLink, GitBranch, Pin } from 'lucide-react';
 import { createColumnHelper } from '@tanstack/react-table';
+import type { AppTableFeatures } from '@/lib/table-features';
 import type { AddressSource, Job, Target } from '../../types';
 import { stripYaml, timeAgo, haDeepLink, formatCronHuman, fmtEpochRelative, fmtEpochAbsolute } from '../../utils';
 // DM.1: archived rows use the relative formatter for "archived 3 days ago"
@@ -146,7 +147,7 @@ function formatAddressSourceTooltip(source: AddressSource | null | undefined): s
 
 // --- The hook --------------------------------------------------------------
 
-const columnHelper = createColumnHelper<Target>();
+const columnHelper = createColumnHelper<AppTableFeatures, Target>();
 
 export function useDeviceColumns(options: Options) {
   const {
@@ -176,7 +177,7 @@ export function useDeviceColumns(options: Options) {
     onPermanentDelete,
   } = options;
 
-  return useMemo(() => [
+  return useMemo(() => columnHelper.columns([
     columnHelper.display({
       id: 'select',
       enableHiding: false,
@@ -185,7 +186,7 @@ export function useDeviceColumns(options: Options) {
           type="checkbox"
           checked={table.getIsAllRowsSelected()}
           ref={el => {
-            if (el) el.indeterminate = table.getIsSomeRowsSelected();
+            if (el) el.indeterminate = table.getIsSomeRowsSelected() && !table.getIsAllRowsSelected();
           }}
           onChange={table.getToggleAllRowsSelectedHandler()}
         />
@@ -257,7 +258,7 @@ export function useDeviceColumns(options: Options) {
             <div className="device-filename">{stripYaml(t.target)}</div>
           </>
         ),
-        sortingFn: 'alphanumeric',
+        sortFn: 'alphanumeric',
       }
     ),
     // Bug #16: Tags column placed immediately after Device so it's the
@@ -339,7 +340,7 @@ export function useDeviceColumns(options: Options) {
           if (t.online) return <><StatusDot status="online" />{lastSeenEl}</>;
           return <><StatusDot status="offline" />{lastSeenEl}</>;
         },
-        sortingFn: 'alphanumeric',
+        sortFn: 'alphanumeric',
       }
     ),
     columnHelper.accessor(
@@ -369,7 +370,7 @@ export function useDeviceColumns(options: Options) {
           }
           return <span className="text-[12px] text-[var(--success)]">Yes</span>;
         },
-        sortingFn: 'alphanumeric',
+        sortFn: 'alphanumeric',
       }
     ),
     columnHelper.accessor(row => row.ip_address || '', {
@@ -403,7 +404,7 @@ export function useDeviceColumns(options: Options) {
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // Bug #12 (1.6.1): MAC column. Off by default so the row width
     // doesn't blow up for users who don't care — toggle on via the
@@ -417,7 +418,7 @@ export function useDeviceColumns(options: Options) {
           {t.mac_address || '—'}
         </span>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(
       row => `${row.network_type ?? 'zzz'}-${row.network_static_ip ? '0' : '1'}-${row.network_matter ? '0' : '1'}`,
@@ -448,7 +449,7 @@ export function useDeviceColumns(options: Options) {
             </span>
           );
         },
-        sortingFn: 'alphanumeric',
+        sortFn: 'alphanumeric',
       },
     ),
     columnHelper.accessor(
@@ -472,7 +473,7 @@ export function useDeviceColumns(options: Options) {
             </span>
           );
         },
-        sortingFn: 'alphanumeric',
+        sortFn: 'alphanumeric',
       },
     ),
     columnHelper.accessor(row => row.network_ap_fallback ? 'yes' : '', {
@@ -488,7 +489,7 @@ export function useDeviceColumns(options: Options) {
             : <span className="text-[var(--text-muted)]">—</span>}
         </span>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // Bug #23 + UD.5: chip family on the primary line, PlatformIO board on
     // a smaller secondary line below. Renamed "ESP" → "Platform" since
@@ -516,7 +517,7 @@ export function useDeviceColumns(options: Options) {
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // Bug #23: Bluetooth proxy state. Sort key is the bare string so the
     // three states cluster (active < off < passive alphabetically — fine
@@ -537,7 +538,7 @@ export function useDeviceColumns(options: Options) {
           : 'bluetooth_proxy: present without active:true — forwards BLE advertisements only';
         return <span className={`text-[12px] ${cls}`} title={tip}>{label}</span>;
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(row => row.schedule || row.schedule_once || '', {
       id: 'schedule',
@@ -578,7 +579,7 @@ export function useDeviceColumns(options: Options) {
           </span>
         );
       },
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // JH.6: optional "Last compiled" column. Sort key is the finished_at
     // epoch, so DESC puts most recently compiled devices first (what
@@ -630,7 +631,7 @@ export function useDeviceColumns(options: Options) {
       // PR #64 review: epoch seconds are a number — ``alphanumeric``
       // sorts them lexically (100 < 9). ``basic`` compares with
       // ``<`` directly on the accessor value, which is what we want.
-      sortingFn: 'basic',
+      sortFn: 'basic',
     }),
     columnHelper.accessor(row => row.running_version || '', {
       id: 'running',
@@ -651,7 +652,7 @@ export function useDeviceColumns(options: Options) {
           )}
         </span>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(row => row.area || '', {
       id: 'area',
@@ -661,7 +662,7 @@ export function useDeviceColumns(options: Options) {
           {t.area || <span className="text-[var(--text-muted)]">—</span>}
         </span>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(row => row.comment || '', {
       id: 'comment',
@@ -671,7 +672,7 @@ export function useDeviceColumns(options: Options) {
           {t.comment || <span className="text-[var(--text-muted)]">—</span>}
         </span>
       ),
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(
       row => row.project_name ? (row.project_version ? `${row.project_name} ${row.project_version}` : row.project_name) : '',
@@ -688,7 +689,7 @@ export function useDeviceColumns(options: Options) {
             </span>
           );
         },
-        sortingFn: 'alphanumeric',
+        sortFn: 'alphanumeric',
       }
     ),
     columnHelper.display({
@@ -721,7 +722,7 @@ export function useDeviceColumns(options: Options) {
         />
       ),
     }),
-  ], [
+  ]), [
     activeJobsByTarget,
     streamerMode,
     onUpgradeOne,

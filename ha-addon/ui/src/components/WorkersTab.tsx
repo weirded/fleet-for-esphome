@@ -1,12 +1,11 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  useReactTable,
-  getCoreRowModel,
-  getSortedRowModel,
+  useTable,
   flexRender,
   createColumnHelper,
   type SortingState,
 } from '@tanstack/react-table';
+import { appTableFeatures, type AppTableFeatures } from '@/lib/table-features';
 import { HardDrive } from 'lucide-react';
 import type { Job, SystemInfo, Target, Worker } from '../types';
 import { Button } from './ui/button';
@@ -276,7 +275,7 @@ function getWorkerSortValue(w: Worker, colId: string): string {
   return '';
 }
 
-const columnHelper = createColumnHelper<Worker>();
+const columnHelper = createColumnHelper<AppTableFeatures, Worker>();
 
 export function WorkersTab({ workers, targets, queue, serverClientVersion, minImageVersion, onRemove, onSetParallelJobs, onSetDiskQuota, onCleanCache, onCleanAllCaches, onConnectWorker, onViewLogs, onRequestDiagnostics, onOpenRoutingRules }: Props) {
   // WL.3: lift the actions-dropdown open state out of the TanStack row
@@ -342,21 +341,21 @@ export function WorkersTab({ workers, targets, queue, serverClientVersion, minIm
 
   // UX.2: wrap every sortable column header in SortHeader so the sort
   // glyph renders consistently with Devices/Queue/Schedules (QS.21).
-  const columns = useMemo(() => [
+  const columns = useMemo(() => columnHelper.columns([
     columnHelper.accessor(w => getWorkerSortValue(w, 'hostname'), {
       id: 'hostname',
       header: ({ column }) => <SortHeader label="Hostname" column={column} />,
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(w => getWorkerSortValue(w, 'status'), {
       id: 'status',
       header: ({ column }) => <SortHeader label="Status" column={column} />,
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     columnHelper.accessor(w => getWorkerSortValue(w, 'version'), {
       id: 'version',
       header: ({ column }) => <SortHeader label="Version" column={column} />,
-      sortingFn: 'alphanumeric',
+      sortFn: 'alphanumeric',
     }),
     // Non-sortable display columns — included so flexRender can handle headers uniformly
     columnHelper.display({ id: 'platform', header: 'Platform' }),
@@ -371,15 +370,14 @@ export function WorkersTab({ workers, targets, queue, serverClientVersion, minIm
     }),
     columnHelper.display({ id: 'slots', header: 'Slots' }),
     columnHelper.display({ id: 'actions', header: '' }),
-  ], []);
+  ]), []);
 
-  const table = useReactTable({
+  const table = useTable({
+    features: appTableFeatures,
     data: filteredWorkers,
     columns,
     state: { sorting },
     onSortingChange: setSorting,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
     // Disable multi-sort; simple single-column sort
     enableMultiSort: false,
   });
