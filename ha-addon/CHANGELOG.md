@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.8.1
+
+A patch fast-follow to 1.8.0: two security fixes, builds that use Git-hosted packages with secrets now work on every ESPHome version, busy build workers stop sitting idle between jobs, and Home Assistant now tells you when it needs a restart after an update.
+
+### Security
+
+**ESPHome version values are now checked before they're used.** The version picker, per-device version pins and the per-run version override now only accept real ESPHome release numbers (like `2026.11.2` or `2026.12.0b1`), and build workers apply the same check themselves. Anything else is rejected with an error. This affected versions 1.0.0 through 1.8.0. Upgrade, and don't expose the add-on's port to untrusted networks without authentication in front of it. Both issues were privately reported as GHSA-wmf3-9rgh-h3vf. Thanks to Henrik (htilly) for the report.
+
+**The worker token is no longer included in diagnostics.** *Download diagnostics* in Home Assistant now hides the add-on's token. This affected versions 1.6.1 through 1.8.0. If you shared a diagnostics file from 1.6.1–1.8.0 in a public place, change the token in the add-on's Settings → Authentication (existing workers need the new token too).
+
+### Fixes
+
+**Devices that pull packages from Git with secrets build on every worker.** If a device's YAML used `packages:` from a Git repository, and those remote files used `!secret`, every build failed on the worker with "Error reading file …/secrets.yaml" — even though the same config built fine in the ESPHome Device Builder. This happened when Fleet was running ESPHome versions before 2026.8, which didn't send those secrets along with the build. Fleet now adds the secrets the remote package needs, and only those, so these devices build on any ESPHome version.
+
+**Build workers no longer sit idle for minutes between jobs.** On workers with a large build cache, each finished job was followed by a disk-space check that read through every cached file several times over, while other checks did the same thing in parallel. On a big cache that could leave a build slot doing nothing for several minutes, with a mass upgrade looking stuck on one device, and the worker log blaming slow storage. The check now reads the cache once and usually reuses a recent measurement, so the next job starts right away. Thanks to daernsinstantfortress for tracking it down and for the fix. (Community contribution.)
+
+**Home Assistant now tells you to restart after a Fleet update.** The integration that ships with the add-on only takes effect once Home Assistant restarts, so after upgrading to 1.8.0 the new **Latest ESPHome version** and **ESPHome update available** entities could be missing with no explanation. After an update that changes the integration, Fleet now posts a Home Assistant notification asking you to restart. The notification goes away on its own after the restart.
+
+**The Workers tab now shows each worker's build-cache size and number of cached devices**, and idle workers no longer spend CPU re-measuring their cache on every check-in. (Community contribution.)
+
+**Under the hood.** The README's comparison with the ESPHome Device Builder has been rewritten for the current Device Builder. Plus dependency updates across the add-on and build tooling, including `aioesphomeapi` and the ESPHome version Fleet's tests and defaults are pinned to, and a fix for a test that passed or failed depending on test order.
+
 ## 1.8.0
 
 Thread and Matter devices can finally be flashed from any build worker, workers that can't reach a device hand the flash to the add-on instead of failing, and a round of fixes for the problems that showed up when ESPHome 2026.10 landed.

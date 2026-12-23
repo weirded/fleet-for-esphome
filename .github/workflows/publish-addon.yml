@@ -68,7 +68,7 @@ jobs:
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@bb05f3f5519dd87d3ba754cc423b652a5edd6d2c # v4.2.0
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
@@ -119,11 +119,11 @@ jobs:
           TAGS: ${{ steps.meta.outputs.tags }}
           DIGEST: ${{ steps.build.outputs.digest }}
         run: |
-          echo "${TAGS}" | xargs -I {} cosign sign --yes "{}@${DIGEST}"
+          echo "${TAGS}" | xargs -I {} bash scripts/cosign-retry.sh cosign sign --yes "{}@${DIGEST}"
 
       # SC.2: CycloneDX SBOM attestation, matches publish-server.yml.
       - name: Generate SBOM (CycloneDX)
-        uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
+        uses: anchore/sbom-action@66cbf4bc1f1c0d2edc94016e65bc221b6bb0ad6c # v0.24.3
         with:
           image: ${{ env.REGISTRY }}/${{ steps.imgname.outputs.image }}@${{ steps.build.outputs.digest }}
           format: cyclonedx-json
@@ -137,7 +137,7 @@ jobs:
           IMAGE: ${{ env.REGISTRY }}/${{ steps.imgname.outputs.image }}
           ARCH: ${{ matrix.arch }}
         run: |
-          cosign attest --yes \
+          bash scripts/cosign-retry.sh cosign attest --yes \
             --predicate "${ARCH}-addon-esphome-dist-server-${VERSION}.sbom.json" \
             --type cyclonedx \
             "${IMAGE}@${DIGEST}"

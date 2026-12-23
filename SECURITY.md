@@ -4,9 +4,9 @@
 
 | Version  | Supported          |
 |----------|--------------------|
-| 1.8.0    | ✅ Current release  |
-| 1.7.3    | ✅ Previous stable — security fixes only if trivially backportable |
-| < 1.7.3  | ❌ No patches       |
+| 1.8.1    | ✅ Current release  |
+| 1.8.0    | ✅ Previous stable — security fixes only if trivially backportable |
+| < 1.8.0  | ❌ No patches       |
 
 *(Note: the 1.5 release was developed as `1.4.1-dev.N` through dev.72 and renumbered late cycle as scope grew beyond a patch release. Docker tags with the `1.4.1-dev.N` stamp remain pullable from GHCR but are superseded by the 1.5.x stable tags.)*
 
@@ -28,7 +28,7 @@ This project's security posture is documented in [`dev-plans/SECURITY_AUDIT.md`]
 - An explicit **Threat Model** section spelling out the six trust assumptions (browser, LAN, workers, Supervisor, operator, build-log provenance) and the items explicitly NOT accepted
 - A supply chain threat model with current mitigation state
 - An OWASP Top 10 (2021) assessment
-- 21 individual findings (F-01 through F-21) with severity ratings and current status
+- 23 individual findings (F-01 through F-23) with severity ratings and current status
 - A "Post-audit mitigations" summary of everything shipped since the original 2026-03-29 audit
 
 The stated threat model is a **trusted home network** behind Home Assistant's Ingress authentication. The server add-on relies on HA Ingress for UI authentication and a shared Bearer token for worker authentication. No open findings remain; **F-18 (worker pip install hash-pinning)** is marked WONTFIX as of 1.6.1 — see §F-18 in the audit for the rationale (single-version hash-pinning is defense-useless against lazy-install drift, since the committed version rarely matches the version actually requested at job time).
@@ -58,6 +58,7 @@ The stated threat model is a **trusted home network** behind Home Assistant's In
 
 - **Security response headers** (CSP, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Permissions-Policy`, `X-Frame-Options: SAMEORIGIN`) on every UI response via a dedicated aiohttp middleware. Deliberately not applied to the `/api/v1/*` worker tier.
 - **Path traversal prevention** — all file-endpoint handlers route through `helpers.safe_resolve()`.
+- **ESPHome version-string validation (1.8.1)** — every API that accepts an ESPHome version (version picker, per-device pins, the device metadata endpoint, the per-run version override) only accepts plain release strings, and the worker's version manager applies the same check and only removes directories that are direct children of its versions folder.
 - **`X-Ingress-Path` sanitization** — the Supervisor-supplied header is regex-stripped to `[/A-Za-z0-9._-]` before being interpolated into the HTML `<base href="…">`. Defence-in-depth against a misconfigured reverse proxy.
 - **Monaco editor bundled via Vite** — no external CDN, eliminates a supply-chain vector and enables offline/air-gapped HA installations.
 - **dompurify pinned to a patched version** via `package.json` overrides. Monaco's transitive dep tree kept the vulnerable 3.2.7 well past when 3.4.0 was released; we force the patched version directly rather than waiting on upstream. `shadcn` CLI is a devDependency so its `hono` transitive never ships to users.
@@ -86,6 +87,7 @@ The stated threat model is a **trusted home network** behind Home Assistant's In
 - **Structured 401 reasons** (`missing_authorization_header`, `authorization_not_bearer_scheme`, `bearer_token_mismatch`) logged at WARNING with the peer IP for every worker-tier auth refusal.
 - **IPv6-aware peer IP normalization** — IPv6 zone IDs stripped, IPv4-mapped IPv6 unwrapped, `peername=None` handled without crashing.
 - **Token file least-privilege** — `/data/auth_token` is written with `0600` so even a world-readable `/data` volume mount on the host can't leak the worker-tier bearer.
+- **Diagnostics redaction (1.8.1)** — the Home Assistant integration's *Download diagnostics* output hides the add-on's worker token (`token` and `server_token`).
 
 ### What is *not* in scope
 

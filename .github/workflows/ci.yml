@@ -39,7 +39,12 @@ jobs:
           pip install \
             pytest pytest-asyncio pytest-cov pytest-xdist pytest-socket \
             aiohttp aioesphomeapi zeroconf \
-            requests psutil pydantic croniter apscheduler
+            requests psutil pydantic croniter apscheduler icmplib
+          # icmplib is a direct server dep (ha-addon/server/requirements.txt)
+          # that esphome no longer pulls in transitively (dropped in
+          # 2026.7.0). test_ui_api's ping tests import the real module; without
+          # it they pass or fail depending on whether test_device_poller's
+          # sys.modules stub landed on the same xdist worker first.
           # The HA integration tests (tests/test_integration_*.py) need
           # the `homeassistant` package installed to import
           # HomeAssistantError, DeviceInfo, etc. Its dep pins conflict

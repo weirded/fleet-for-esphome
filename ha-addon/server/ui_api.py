@@ -13,7 +13,7 @@ import aiohttp
 from aiohttp import web
 
 from app_config import AppConfig
-from helpers import safe_resolve, json_error, is_valid_ota_address
+from helpers import safe_resolve, json_error, is_valid_ota_address, is_valid_esphome_version
 from device_poller import Device
 from job_queue import JobState
 from scanner import (
@@ -90,6 +90,11 @@ def _who(request: web.Request) -> str:
 # Module-level cache: populated once per server lifetime (components don't
 # change until ESPHome is upgraded, which restarts the add-on).
 _esphome_components_cache: list[str] | None = None
+
+
+_INVALID_ESPHOME_VERSION_MSG = (
+    "Invalid ESPHome version (expected e.g. 2026.3.1, 2026.4.0b2 or 2026.5.0dev1)"
+)
 
 
 def _cfg(request: web.Request) -> AppConfig:
@@ -1713,9 +1718,12 @@ async def set_esphome_version_handler(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "Invalid JSON"}, status=400)
 
-    version = body.get("version", "").strip()
+    raw_version = body.get("version", "") if isinstance(body, dict) else ""
+    version = raw_version.strip() if isinstance(raw_version, str) else ""
     if not version:
         return web.json_response({"error": "version is required"}, status=400)
+    if not is_valid_esphome_version(version):
+        return json_error(_INVALID_ESPHOME_VERSION_MSG, 400)
 
     set_esphome_version(version)
     _scanner._esphome_install_failed = False
@@ -2114,9 +2122,12 @@ async def pin_target_version(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"error": "Invalid JSON"}, status=400)
 
-    version = body.get("version", "").strip()
+    raw_version = body.get("version", "") if isinstance(body, dict) else ""
+    version = raw_version.strip() if isinstance(raw_version, str) else ""
     if not version:
         return web.json_response({"error": "version required"}, status=400)
+    if not is_valid_esphome_version(version):
+        return json_error(_INVALID_ESPHOME_VERSION_MSG, 400)
 
     meta = read_device_meta(cfg.config_dir, filename)
     meta["pin_version"] = version
@@ -2163,6 +2174,13 @@ async def update_target_meta(request: web.Request) -> web.Response:
         return web.json_response({"error": "Invalid JSON"}, status=400)
     if not isinstance(body, dict):
         return web.json_response({"error": "Expected a JSON object"}, status=400)
+
+    # ``pin_version`` is consumed as an ESPHome version downstream (job
+    # enqueue → worker venv path), so it gets the same check as the
+    # dedicated pin endpoint. Validate before anything is written.
+    pin_value = body.get("pin_version")
+    if pin_value is not None and not is_valid_esphome_version(pin_value):
+        return json_error(_INVALID_ESPHOME_VERSION_MSG, 400)
 
     meta = read_device_meta(cfg.config_dir, filename)
     for key, value in body.items():
@@ -2391,6 +2409,12 @@ async def start_compile(request: web.Request) -> web.Response:
     # default from set_esphome_version when not provided. We do NOT mutate the
     # global default — this is a per-job override only.
     version_override = body.get("esphome_version")
+    # Empty / absent means "no override"; anything else must be a real
+    # ESPHome version (it names a directory on the worker).
+    if version_override in (None, ""):
+        version_override = None
+    elif not is_valid_esphome_version(version_override):
+        return json_error(_INVALID_ESPHOME_VERSION_MSG, 400)
     # FD.2: compile-and-download mode. When true the worker runs
     # `esphome compile` (no OTA), POSTs the produced binary back, and
     # the user downloads it from the Queue tab. Mutually exclusive with

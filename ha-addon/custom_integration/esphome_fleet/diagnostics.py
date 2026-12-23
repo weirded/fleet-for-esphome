@@ -44,6 +44,13 @@ _REDACT_COORDINATOR_DATA = {
     # System-info bag on each worker can contain hostname-level info
     # from uname/lsb_release — keep the shape but not the values.
     "system_info",
+    # ``/ui/api/server-info`` returns the shared worker bearer token as
+    # ``token``, and the coordinator keeps that response verbatim as
+    # ``coordinator_data["server_info"]``. ``async_redact_data`` matches
+    # keys at any depth, so this covers the nested copy. ``server_token``
+    # is defensive against a future rename of the same field.
+    "token",
+    "server_token",
 }
 
 

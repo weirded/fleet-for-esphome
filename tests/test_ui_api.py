@@ -2424,3 +2424,166 @@ async def test_delete_online_worker_is_refused_with_hint(tmp_path):
         assert ta.registry.get(client_id) is not None
     finally:
         await ta.close()
+
+
+# ---------------------------------------------------------------------------
+# ESPHome version strings are validated at the API boundary
+# (GHSA-wmf3-9rgh-h3vf — the value names a directory the version manager
+# later deletes, so only plain release identifiers may get through)
+# ---------------------------------------------------------------------------
+
+_BAD_VERSIONS = [
+    "../x",
+    "..",
+    ".",
+    "../../../../config",
+    "/etc",
+    "/",
+    "2026.3.1/../../x",
+    "2026.3.1/",
+    "..\\x",
+    "2026.3.1\x00",
+    "latest",
+    "x" * 500,
+]
+# (A bare trailing newline is not listed: the set/pin handlers ``.strip()``
+# first, so it is stored cleaned. The unit tests cover ``"…\n"`` directly.)
+_BAD_VERSIONS_STRICT = _BAD_VERSIONS
+
+
+@pytest.mark.parametrize("bad", _BAD_VERSIONS_STRICT)
+async def test_set_esphome_version_rejects_traversal(tmp_path, bad):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        import scanner as scanner_module
+        scheduled: list[str] = []
+        with (
+            patch.object(scanner_module, "ensure_esphome_installed", scheduled.append),
+            patch.object(scanner_module, "set_esphome_version") as set_mock,
+        ):
+            resp = await ta.post("/ui/api/esphome-version", json={"version": bad})
+            assert resp.status == 400
+            set_mock.assert_not_called()
+        assert scheduled == []
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize("bad", [None, 7, ["../x"], {"a": 1}, True])
+async def test_set_esphome_version_rejects_non_string(tmp_path, bad):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        resp = await ta.post("/ui/api/esphome-version", json={"version": bad})
+        assert resp.status == 400
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize(
+    "good", ["2026.3.3", "2026.4.0b2", "2026.4.0rc1", "2026.5.0dev20260301", "1.20.0"],
+)
+async def test_set_esphome_version_accepts_real_versions(tmp_path, good):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        import scanner as scanner_module
+        with (
+            patch.object(scanner_module, "ensure_esphome_installed", lambda v: None),
+            patch.object(scanner_module, "set_esphome_version", lambda v: None),
+        ):
+            resp = await ta.post("/ui/api/esphome-version", json={"version": good})
+            assert resp.status == 200
+            assert (await resp.json())["version"] == good
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize("bad", _BAD_VERSIONS_STRICT)
+async def test_pin_target_version_rejects_traversal(tmp_path, bad):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        _write_config(ta.config_dir, "a.yaml", "a")
+        resp = await ta.post("/ui/api/targets/a.yaml/pin", json={"version": bad})
+        assert resp.status == 400
+        from scanner import read_device_meta
+        assert "pin_version" not in read_device_meta(str(ta.config_dir), "a.yaml")
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize("bad", [7, ["2026.3.3"], {"a": 1}])
+async def test_pin_target_version_rejects_non_string(tmp_path, bad):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        _write_config(ta.config_dir, "a.yaml", "a")
+        resp = await ta.post("/ui/api/targets/a.yaml/pin", json={"version": bad})
+        assert resp.status == 400
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize("bad", _BAD_VERSIONS_STRICT + [7, ["2026.3.3"]])
+async def test_target_meta_rejects_bad_pin_version(tmp_path, bad):
+    """``/meta`` can set ``pin_version`` too — same rule, and nothing else
+    in the body is written when it is rejected."""
+    ta = await _make_ui_app(tmp_path)
+    try:
+        _write_config(ta.config_dir, "a.yaml", "a")
+        resp = await ta.post(
+            "/ui/api/targets/a.yaml/meta",
+            json={"pin_version": bad, "tags": "office"},
+        )
+        assert resp.status == 400
+        from scanner import read_device_meta
+        meta = read_device_meta(str(ta.config_dir), "a.yaml")
+        assert "pin_version" not in meta
+        assert "tags" not in meta
+    finally:
+        await ta.close()
+
+
+async def test_target_meta_accepts_valid_pin_and_clearing(tmp_path):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        _write_config(ta.config_dir, "a.yaml", "a")
+        from scanner import read_device_meta
+        resp = await ta.post(
+            "/ui/api/targets/a.yaml/meta", json={"pin_version": "2026.3.3", "tags": "office"},
+        )
+        assert resp.status == 200
+        assert read_device_meta(str(ta.config_dir), "a.yaml")["pin_version"] == "2026.3.3"
+        resp = await ta.post("/ui/api/targets/a.yaml/meta", json={"pin_version": None})
+        assert resp.status == 200
+        assert "pin_version" not in read_device_meta(str(ta.config_dir), "a.yaml")
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize("bad", _BAD_VERSIONS_STRICT + [7, ["2026.3.3"]])
+async def test_compile_rejects_bad_esphome_version_override(tmp_path, bad):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        _write_config(ta.config_dir, "a.yaml", "a")
+        resp = await ta.post(
+            "/ui/api/compile", json={"targets": ["a.yaml"], "esphome_version": bad},
+        )
+        assert resp.status == 400
+        assert ta.queue.get_all() == []
+    finally:
+        await ta.close()
+
+
+@pytest.mark.parametrize("override", [None, "", "2026.3.3", "2026.4.0b1"])
+async def test_compile_accepts_valid_or_empty_esphome_version_override(tmp_path, override):
+    ta = await _make_ui_app(tmp_path)
+    try:
+        _write_config(ta.config_dir, "a.yaml", "a")
+        body: dict = {"targets": ["a.yaml"]}
+        if override is not None:
+            body["esphome_version"] = override
+        resp = await ta.post("/ui/api/compile", json=body)
+        assert resp.status == 200
+        assert (await resp.json())["enqueued"] == 1
+        if override:
+            assert ta.queue.get_all()[0].esphome_version == override
+    finally:
+        await ta.close()

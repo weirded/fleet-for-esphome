@@ -91,6 +91,41 @@ async def test_diagnostics_redacts_target_macs_and_worker_ids(_mock_hass, _mock_
     assert "build-pi" in flat
 
 
+async def test_diagnostics_redacts_server_info_token(_mock_hass, _mock_entry) -> None:
+    """``/ui/api/server-info`` returns the worker bearer token and the
+    coordinator stores that response as ``server_info``. The token must
+    not reach the diagnostics dump (GHSA-wmf3-9rgh-h3vf)."""
+    from esphome_fleet.const import DOMAIN
+    from esphome_fleet.diagnostics import async_get_config_entry_diagnostics
+
+    coordinator = SimpleNamespace(
+        data={
+            "targets": [],
+            "workers": [],
+            "queue": [],
+            "server_info": {
+                "token": "worker-token-from-server-info",
+                "server_token": "worker-token-alt-key",
+                "port": 8765,
+            },
+        },
+        last_update_success=True,
+        update_interval=SimpleNamespace(total_seconds=lambda: 30.0),
+    )
+    _mock_hass.data[DOMAIN] = {_mock_entry.entry_id: coordinator}
+
+    diag = await async_get_config_entry_diagnostics(_mock_hass, _mock_entry)
+
+    server_info = diag["coordinator_data"]["server_info"]
+    assert server_info["token"] == "**REDACTED**"
+    assert server_info["server_token"] == "**REDACTED**"
+    flat = repr(diag)
+    assert "worker-token-from-server-info" not in flat
+    assert "worker-token-alt-key" not in flat
+    # Non-sensitive fields survive.
+    assert server_info["port"] == 8765
+
+
 async def test_diagnostics_surfaces_coordinator_absent(_mock_hass, _mock_entry) -> None:
     """Setup failure or mid-unload: the coordinator isn't in ``hass.data``,
     but the diagnostics call must still return a shape the support
