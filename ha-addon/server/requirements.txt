@@ -49,4 +49,4 @@ cryptography>=50.0.2
 # urllib3 PYSEC-2026-4175/4176/4177 (requests).
 multidict>=7.2.1
 certifi>=2026.10.18
-urllib3>=2.8.0
+urllib3>=2.8.1
