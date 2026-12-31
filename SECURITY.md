@@ -4,9 +4,9 @@
 
 | Version  | Supported          |
 |----------|--------------------|
-| 1.8.1    | ✅ Current release  |
-| 1.8.0    | ✅ Previous stable — security fixes only if trivially backportable |
-| < 1.8.0  | ❌ No patches       |
+| 1.8.2    | ✅ Current release  |
+| 1.8.1    | ✅ Previous stable — security fixes only if trivially backportable |
+| < 1.8.1  | ❌ No patches       |
 
 *(Note: the 1.5 release was developed as `1.4.1-dev.N` through dev.72 and renumbered late cycle as scope grew beyond a patch release. Docker tags with the `1.4.1-dev.N` stamp remain pullable from GHCR but are superseded by the 1.5.x stable tags.)*
 
@@ -62,6 +62,8 @@ The stated threat model is a **trusted home network** behind Home Assistant's In
 - **`X-Ingress-Path` sanitization** — the Supervisor-supplied header is regex-stripped to `[/A-Za-z0-9._-]` before being interpolated into the HTML `<base href="…">`. Defence-in-depth against a misconfigured reverse proxy.
 - **Monaco editor bundled via Vite** — no external CDN, eliminates a supply-chain vector and enables offline/air-gapped HA installations.
 - **dompurify pinned to a patched version** via `package.json` overrides. Monaco's transitive dep tree kept the vulnerable 3.2.7 well past when 3.4.0 was released; we force the patched version directly rather than waiting on upstream. `shadcn` CLI is a devDependency so its `hono` transitive never ships to users.
+
+- **Config editor YAML parser (1.8.2)** — the shipped UI bundle includes js-yaml 4.3.3, which fixes memory exhaustion on YAML files with repeated aliases in sequence mapping keys (GHSA-2xrw-5p2q-h55j / CVE-2026-162278).
 
 ### UI-API authentication (mandatory since 1.5.0)
 
