@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.8.2
+
+A security patch release for 1.8.1. Upgrade to get the fix for the config editor; no configuration changes are needed.
+
+### Security
+
+**The config editor no longer runs out of memory on certain YAML files.** The config editor now uses js-yaml 4.3.3 (previously 4.3.2). A specially crafted YAML file with repeated aliases in a mapping key could exhaust the memory of the browser tab that opened it. High severity: [GHSA-2xrw-5p2q-h55j](https://github.com/advisories/GHSA-2xrw-5p2q-h55j) / CVE-2026-162278.
+
+### Under the hood
+
+- Updated the development-only dependency minimatch from 11.0.12 to 11.0.31, fixing [GHSA-p9q2-3w37-w9wr](https://github.com/advisories/GHSA-p9q2-3w37-w9wr). This dependency is not included in the shipped application.
+
 ## 1.8.1
 
 A patch fast-follow to 1.8.0: two security fixes, builds that use Git-hosted packages with secrets now work on every ESPHome version, busy build workers stop sitting idle between jobs, and Home Assistant now tells you when it needs a restart after an update.
