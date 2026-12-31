@@ -1,9 +1,11 @@
 # Security Audit: Fleet for ESPHome
 
 **Original audit:** 2026-03-29 (version 0.0.21; at the time of audit the product was called "ESPHome Distributed Build Server"; renamed to "ESPHome Fleet" in 1.4.1, renumbered to 1.5.0 late cycle; renamed to "Fleet for ESPHome" in 1.7.1). <!-- br1-allow: rebrand chronology -->
-**Last refreshed:** 2026-12-10 against 1.8.1.
+**Last refreshed:** 2026-12-31 against 1.8.2.
 **Scope:** Server add-on (`ha-addon/server/`), Dockerfile, `run.sh`, `config.yaml`, and the bundled worker (`client/client.py`) as it interacts with the server security model.
 
+> **Refresh note (2026-12-31, 1.8.2):** No F-* status flips. Security patch release: js-yaml 4.3.2 → 4.3.3 (PR #370), with the committed UI bundle rebuilt (PR #371), fixing high-severity GHSA-2xrw-5p2q-h55j / CVE-2026-162278, where YAML alias fan-out in sequence mapping keys exhausts memory in the config editor's browser tab. Dev-only minimatch 11.0.12 → 11.0.31 (PR #369) fixes GHSA-p9q2-3w37-w9wr; it is not shipped. Worker lockfile and image versions are unchanged.
+>
 > **Refresh note (2026-12-10, 1.8.1):** Two new findings, both **FIXED** in the same cycle (private advisory GHSA-wmf3-9rgh-h3vf): **F-22** (an unvalidated ESPHome version string reached a directory delete in the version manager) and **F-23** (the worker token was not redacted from the HA integration's diagnostics download). A third item in the same report — workers installing the server-pushed source update — is the already-accepted **F-02**, unchanged. Also this cycle: **#318** (git-packages secrets) merges extra `!secret` keys into worker bundles on ESPHome <2026.8 — only the keys the remote package references, so the "workers receive only referenced keys" claim in `SECURITY.md` still holds.
 >
 > **Refresh note (2026-11-04, 1.8.0):** No F-* status flips — 1.8.0 shipped no security-tier workitems (SC/SA/AU). Security-relevant deltas: (1) **DOMPurify moderates closed** — DEP.2 landed `monaco-editor` 0.56.0, retiring the nine advisories the 1.7.3 note assessed as unreachable; the pre-release sweep (DEP.6) then cleared every high/critical `npm audit` finding. (2) **Python floors** — `aiohttp>=3.14.4` (CVE-2026-111063…111066 / 111748…111750, GHSA-2g87-pp6c-29x5), plus `cryptography`, `idna`, `multidict`, `certifi`, `urllib3`; no `--ignore-vuln` added. Worker lock changed → `IMAGE_VERSION` 14 / `MIN_IMAGE_VERSION` 13. (3) **Server-side OTA (PR #133, PR #252)** — the add-on now runs `esphome upload` for Thread/Matter targets and for jobs where the worker's pre-flight TCP probe failed. Surface assessment: no new listener; the binary arrives over the existing Bearer-authenticated `/api/v1/*` result path, which (as already accepted) doesn't bind results to the claiming worker; the add-on already reached devices for API polling. Residual: a compromised worker could supply a malicious binary that the add-on then flashes — equivalent to the pre-existing trust in workers flashing directly (Threat Model, worker assumption), not a new trust grant. (4) **Worker registry persisted** to `/data/workers.json` (no secrets) with a new `DELETE /ui/api/workers/{id}` (offline workers only) behind the standard UI auth.
@@ -794,7 +796,7 @@ The integration's coordinator keeps the `/ui/api/server-info` response as `serve
 
 ## OWASP Top 10 (2021) Assessment
 
-A mapping of this project's findings against OWASP's Top 10 web application risks. Status reflects current code (1.8.1, last refreshed 2026-12-10).
+A mapping of this project's findings against OWASP's Top 10 web application risks. Status reflects current code (1.8.2, last refreshed 2026-12-31).
 
 | Category | Status | Evidence in this project |
 |---|---|---|
@@ -803,7 +805,7 @@ A mapping of this project's findings against OWASP's Top 10 web application risk
 | **A03 Injection** | OK | Subprocess invocations use argument lists; YAML parsed via ESPHome's `safe_load`-based resolver; all `/api/v1/*` handlers parse through typed pydantic (1.3.1). **F-15 FIXED (1.5.0-dev.77 via SA.1)** — `X-Ingress-Path` sanitized before HTML interpolation. **F-22 FIXED (1.8.1)** — ESPHome version strings validated before they reach a path join or directory removal. No remaining residual. |
 | **A04 Insecure Design** | Accepted per threat model | F-02 **WONTFIX** (workers trusted), F-04 **WONTFIX** (workers trusted), F-17 **WONTFIX** (core ESPHome feature), **F-18 WONTFIX** (1.6.1 re-assessment — workers trusted; SC.3's hash-pinned constraints file rarely matched the version actually installed, removed). |
 | **A05 Security Misconfiguration** | OK (1.6.1+) | **F-13 FIXED (partial) in 1.6.1 via SS.4** — worker Dockerfile + server `ARG BUILD_FROM` default pinned to `python:3.13-slim@sha256:…`; Supervisor-driven server path still can't carry a digest. **F-20 CLOSED in 1.3.1 via `security_headers_middleware`** (CSP, X-Content-Type-Options, Referrer-Policy, Permissions-Policy, X-Frame-Options on every `/ui/api/*` + static response). **F-21 FIXED in 1.6.1 via SS.1** — AppArmor profile attached, Supervisor runs the add-on confined instead of unconfined. Not audited: whether containers run as root (likely yes — neither Dockerfile sets `USER`). |
-| **A06 Vulnerable & Outdated Components** | Largely OK (1.3.1+) | **F-12 CLOSED:** hash-pinned lockfiles + `--require-hashes` install + `pip-audit` in CI + `npm audit` in CI + Dependabot weekly PRs (pip × 2, npm, docker × 2, github-actions) + PY-7 (CVE applicability assessment) + PY-8 (lockfile sync) invariants. **F-18 WONTFIX (1.6.1)** — worker-time `esphome==<version>` install runs unpinned; accepted within the trusted-workers threat model. |
+| **A06 Vulnerable & Outdated Components** | Largely OK (1.3.1+) | **F-12 CLOSED:** hash-pinned lockfiles + `--require-hashes` install + `pip-audit` in CI + `npm audit` in CI + Dependabot weekly PRs (pip × 2, npm, docker × 2, github-actions) + PY-7 (CVE applicability assessment) + PY-8 (lockfile sync) invariants. **F-18 WONTFIX (1.6.1)** — worker-time `esphome==<version>` install runs unpinned; accepted within the trusted-workers threat model. **1.8.2:** shipped UI bundle updated to js-yaml 4.3.3 (GHSA-2xrw-5p2q-h55j); dev-only minimatch updated to 11.0.31 (GHSA-p9q2-3w37-w9wr). |
 | **A07 Identification & Authentication Failures** | Accepted per threat model | Single static shared token with no rotation story (threat model §3 — workers are trusted). F-07 WONTFIX; sanity-limit mitigations from 1.3.x stay (log cap, parallel-jobs clamp, log-append DoS guard). |
 | **A08 Software & Data Integrity Failures** | Partial | F-02 WONTFIX (workers trusted). **F-18 WONTFIX (1.6.1)** — worker pip install runs unpinned; SC.3 removed after 6 months of ~0% hit rate on the hardened path. F-19 FIXED (1.4.1 SC.1 — SHA-pinned Actions). Cosign-signed GHCR images + SBOM attestations (1.4.1 SC.2). |
 | **A09 Security Logging & Monitoring Failures** | Partial | **Auth middleware now emits structured 401 reasons with peer IP (1.3.1 bug #3 + C.2).** **F-23 FIXED (1.8.1)** — worker token redacted from the HA integration's diagnostics download. No audit log of who triggered compiles or edited configs; no alerting on repeated auth failures. Server logs sufficient for post-incident forensics |
@@ -843,7 +845,7 @@ The following aspects of the implementation are done well and worth noting expli
 
 Status legend: **FIXED** (resolved, release noted) · **PARTIAL** (partially mitigated in the release noted; residual risk remains) · **OPEN** (still live, planned to fix) · **WONTFIX** (accepted risk by design for the HA add-on threat model) · **INFO** (observation, no action planned).
 
-Status as of 1.8.1 (last reviewed 2026-12-10).
+Status as of 1.8.2 (last reviewed 2026-12-31).
 
 | ID   | Finding                                              | Severity | Status | Notes |
 |------|------------------------------------------------------|----------|--------|-------|
